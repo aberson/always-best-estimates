@@ -1,19 +1,21 @@
 /* always-best-estimates UI — plain dark-friendly CSS, no component library.
    Status colors: ok green / error red / skipped amber (plan Step 10). */
 
+@import "../brand/dist/tokens.css";
+
 :root {
-  --bg: #14171c;
-  --panel: #1d222a;
-  --panel-edge: #2c333e;
-  --text: #d7dde6;
-  --text-dim: #8b95a3;
-  --green: #3fb968;
-  --green-bg: #17351f;
-  --red: #e5534b;
-  --red-bg: #3a1d1b;
-  --amber: #d9a43e;
-  --amber-bg: #38300f;
-  --accent: #5b9dd9;
+  --bg: var(--color-semantic-bg);
+  --panel: var(--color-semantic-surface);
+  --panel-edge: var(--color-semantic-border);
+  --text: var(--color-semantic-text);
+  --text-dim: var(--color-semantic-text-muted);
+  --green: var(--color-status-success-fg);
+  --green-bg: var(--color-status-success-bg);
+  --red: var(--color-status-danger-fg);
+  --red-bg: var(--color-status-danger-bg);
+  --amber: var(--color-status-warning-fg);
+  --amber-bg: var(--color-status-warning-bg);
+  --accent: var(--color-semantic-accent);
 }
 
 * {
@@ -91,7 +93,7 @@ body {
 
 button {
   background: var(--accent);
-  color: #10141a;
+  color: var(--color-semantic-on-accent);
   border: none;
   border-radius: 8px;
   padding: 0.45rem 1.1rem;
@@ -121,13 +123,13 @@ button:disabled {
 .banner-error {
   background: var(--red-bg);
   border: 1px solid var(--red);
-  color: #f1b6b2;
+  color: var(--color-status-danger-message);
 }
 
 .banner-note {
   background: var(--amber-bg);
   border: 1px solid var(--amber);
-  color: #ead9a8;
+  color: var(--color-status-warning-message);
 }
 
 .empty-state {
@@ -338,7 +340,7 @@ button:disabled {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #f1b6b2;
+  color: var(--color-status-danger-message);
   font-size: 0.88rem;
 }
 
@@ -471,12 +473,12 @@ button:disabled {
 }
 
 .nav-link-active {
-  color: #10141a;
+  color: var(--color-semantic-on-accent);
   background: var(--accent);
 }
 
 .nav-link-active:hover {
-  color: #10141a;
+  color: var(--color-semantic-on-accent);
   background: var(--accent);
   filter: brightness(1.08);
 }
@@ -576,13 +578,13 @@ input:disabled {
 .form-msg-ok {
   background: var(--green-bg);
   border: 1px solid var(--green);
-  color: #a9e0bd;
+  color: var(--color-status-success-message);
 }
 
 .form-msg-error {
   background: var(--red-bg);
   border: 1px solid var(--red);
-  color: #f1b6b2;
+  color: var(--color-status-danger-message);
 }
 
 /* ---------------------------------------------------- config / stage tab */
@@ -776,7 +778,7 @@ input:disabled {
 }
 
 .kind-historical {
-  background: #17293a;
+  background: var(--color-scenario-historical-bg);
   color: var(--accent);
 }
 

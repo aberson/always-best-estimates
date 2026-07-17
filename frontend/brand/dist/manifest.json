@@ -1,0 +1,30 @@
+{
+  "onbrandVersion": "0.1.0",
+  "schemaVersion": 1,
+  "sourceHash": "16997d66d4615132006a5b96bc9aecb9f5e8eef26e934a644646602698abb57d",
+  "sources": [
+    {
+      "path": "tokens.json",
+      "sha256": "5a8de0b0e82f33984567cad7521e29749ba69a8f21bdf034fdfff366a099b6d8"
+    }
+  ],
+  "emitters": [
+    "css",
+    "tw",
+    "ts",
+    "py",
+    "svg",
+    "components"
+  ],
+  "outputs": {
+    "components.css": "16997d66d4615132006a5b96bc9aecb9f5e8eef26e934a644646602698abb57d",
+    "diagram-palette.json": "16997d66d4615132006a5b96bc9aecb9f5e8eef26e934a644646602698abb57d",
+    "palette.svg": "16997d66d4615132006a5b96bc9aecb9f5e8eef26e934a644646602698abb57d",
+    "theme.ts": "16997d66d4615132006a5b96bc9aecb9f5e8eef26e934a644646602698abb57d",
+    "theme.tw.css": "16997d66d4615132006a5b96bc9aecb9f5e8eef26e934a644646602698abb57d",
+    "tokens.css": "16997d66d4615132006a5b96bc9aecb9f5e8eef26e934a644646602698abb57d",
+    "tokens.py": "16997d66d4615132006a5b96bc9aecb9f5e8eef26e934a644646602698abb57d"
+  },
+  "llm": "none",
+  "timestamp": "2026-07-17T16:30:02.199Z"
+}
