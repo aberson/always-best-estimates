@@ -91,16 +91,10 @@ they do not simulate portfolio performance over that period.*
 
 ## How it works
 
-```mermaid
-flowchart LR
-    D[Daily prices + optional FRED data] --> C[(SQLite cache)]
-    C --> F[Features]
-    F --> M[21-day forecast]
-    M --> B[Black-Litterman blend]
-    V[Historical or custom views] --> B
-    B --> O[Constrained optimizer]
-    O --> U[Dashboard + comparison]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/portfolio-pipeline-dark.svg">
+  <img alt="Portfolio pipeline: daily prices and optional FRED data enter the SQLite cache, then features feed a 21-day forecast, the Black-Litterman blend combines the benchmark prior with forecast or historical/custom views, and a constrained optimizer produces target weights for the dashboard and comparison. The central config runs roughly every five minutes; alternatives run on demand." src="docs/diagrams/portfolio-pipeline-light.svg">
+</picture>
 
 Each config selects from four registries:
 
