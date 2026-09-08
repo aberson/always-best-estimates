@@ -1,122 +1,276 @@
 # always-best-estimates
 
-A **local, single-user, always-on portfolio engine**. Every ~5 minutes (or on demand) it runs a
-pipeline — **ingest → features → world-model forecast → Black-Litterman blend → constrained
-optimization → UI** — over a fixed 3-asset universe (**SPY**, **ACWI**, **AGG**) and shows a short
-card for each stage in a React frontend. It is an **advisory display only**: no live trading, no
-broker, no auth; it runs on `127.0.0.1`.
+A local portfolio research and scenario engine: follow how daily market data becomes a forecast,
+how that forecast changes an allocation, and what happens when you change the assumptions.
+The universe is deliberately small — **SPY, ACWI, and AGG** — with a **21-trading-day forecast
+horizon** and an always-on central portfolio.
 
-The forecaster sits behind a pluggable `WorldModel` interface. V1 ships an **EWMA baseline** that
-drives the whole pipeline end-to-end; a **minimal JEPA** (Joint-Embedding Predictive Architecture)
-is added later behind a config toggle and is promoted to the live forecaster **only if** it wins a
-pre-registered walk-forward evaluation against the baseline.
+- **Inspect the estimate.** Trace prices → features → forecasts → Black-Litterman returns →
+  target weights, with formulas, worked examples, and data provenance in the dashboard.
+- **Compare recipes.** Save alternate feature, model, view-source, and optimizer choices;
+  run them on demand and compare their allocations beside the central portfolio.
+- **Explore what-ifs.** Supply your own return assumptions and confidence levels, reuse a
+  historical window, or start with the built-in scenario library.
 
-## Stack
+![Dashboard showing cached price history, features, 21-day EWMA forecasts, Black-Litterman returns, and target weights for SPY, ACWI, and AGG.](docs/screenshots/dashboard.png)
 
-| Layer | Tool |
+*Actual app, captured September 8, 2026, using a separate database with cached prices through
+August 28, 2026. FRED is disabled for this capture; the dashboard makes that state explicit.
+All screenshots below use the same cache. Scenario assumptions are illustrative.*
+
+Single-user, advisory display only. Runs on `127.0.0.1`, stores data in SQLite, and has no
+broker connection, order execution, or authentication.
+
+[Workflows](#workflows) · [How it works](#how-it-works) · [Run locally](#run-locally) ·
+[Models and evaluation](#models-and-evaluation) · [Development](#development)
+
+## Workflows
+
+### Follow an allocation back to its inputs
+
+The **Dashboard** shows the latest successful central run. Its five cards cover ingest,
+features, forecast, blend, and optimization; data freshness appears in the run header.
+Expand **“how is this computed?”** to see the formulas and worked examples behind the numbers.
+The blend card puts the benchmark prior, selected views, posterior returns, and confidence
+side by side. The optimizer card shows the resulting weights and the SPY/ACWI overlap caveat.
+
+**Refresh** forces a new calculation from the cache. The scheduler checks roughly every five
+minutes while the server is running and skips unchanged data. A separate daily job updates
+the market-data cache after 22:00 UTC.
+
+### Change a recipe and compare the result
+
+A **config** is a named pipeline recipe. On **Config**, choose stage implementations, adjust
+their parameters, rename the recipe, and use **Save as new config**. On **Compare**, click
+**Run / refresh** for each alternative to see its weights, objective, and run timestamp.
+The central config remains on the background loop.
+
+![Comparison of four computed allocations: central EWMA, a 10% per-asset floor, minimum variance, and the built-in risk-off scenario.](docs/screenshots/compare.png)
+
+*The same cached prices produce different allocations when the constraints, optimizer, or
+views change. Here, the default gives AGG 0%; the floor variant assigns it 10%, and the
+minimum-variance and risk-off variants reach the 60% per-asset cap.*
+
+<details>
+<summary>See the config editor and reproduce the 10% floor comparison</summary>
+
+1. Open **Config** and select the central recipe.
+2. Change **config name** to `10% floor`.
+3. Under **Optimize**, leave `mvu` selected and set `min_weight` to `0.1`.
+4. Click **Save as new config**, then open **Compare** and run the new recipe.
+
+![Config editor showing basic features, EWMA forecasting, forecast-derived views, and an MVU optimizer with min_weight set to 0.1.](docs/screenshots/config.png)
+
+**Save changes** edits the selected config, including the central one. Comparisons show each
+config's latest successful run, so re-run an alternative after editing it.
+Switching which config is central is currently an API action:
+`POST /api/configs/{config_id}/central`. The central forecaster has a separate startup override;
+see [Models and evaluation](#models-and-evaluation).
+
+</details>
+
+### Author a what-if scenario
+
+A **scenario** is a saved set of Black-Litterman views — the return assumptions used in the
+blend. On **Scenarios**, choose from bullish equity, bond rally, risk-off, and full-history
+examples, or create your own:
+
+| View source | What you supply |
 |---|---|
-| Runtime | Python 3.12 (uv-managed) |
-| Backend | FastAPI + uvicorn (single worker, no `--reload`) |
-| Scheduler | asyncio lifespan task + `ThreadPoolExecutor(max_workers=1)` |
-| ML | PyTorch (minimal JEPA) |
-| Portfolio math | PyPortfolioOpt `==1.6.0` (Black-Litterman + Ledoit-Wolf), scipy (`erfinv`, view-source math) |
-| Optimizer | cvxpy (solver `CLARABEL`) |
-| Data | yfinance `>=1.5` (prices), fredapi (macro), SQLite (WAL) cache |
-| Frontend | React + Vite (TypeScript) + react-router-dom (HashRouter) |
+| Forecast | Use the selected forecaster's estimates. |
+| Counterfactual | Annual return assumptions and confidence levels for any subset of the three assets. |
+| Historical | A past date window from which to derive views using realized returns. |
 
-Ports: backend `127.0.0.1:8140`, Vite dev `127.0.0.1:5174`.
+Attach the scenario to an alternate config, then run that config on **Compare**.
 
-## Prerequisites
+![Scenario library with forecast, bullish equity, bond rally, risk-off, and historical views; forms for authoring scenarios and attaching one to a config.](docs/screenshots/scenarios.png)
 
-- Windows 11 + PowerShell (dev default); uv-managed Python 3.12; Node (for the frontend).
-- A free **FRED API key** → gitignored `.env` (`FRED_API_KEY=…`); `.env.example` is committed.
-  Missing key → the app starts in an explicit macro-disabled degraded mode (never silent-empty).
-- Network for the daily price/macro fetch; the SQLite cache serves history offline.
+*The authoring forms contain unsaved examples: a 5% annual AGG return view and a 2020
+historical window. Historical scenarios feed past returns into today's allocation calculation;
+they do not simulate portfolio performance over that period.*
 
-## Setup
+## How it works
+
+```mermaid
+flowchart LR
+    D[Daily prices + optional FRED data] --> C[(SQLite cache)]
+    C --> F[Features]
+    F --> M[21-day forecast]
+    M --> B[Black-Litterman blend]
+    V[Historical or custom views] --> B
+    B --> O[Constrained optimizer]
+    O --> U[Dashboard + comparison]
+```
+
+Each config selects from four registries:
+
+| Stage | Available implementations |
+|---|---|
+| Features | `basic`: log returns and realized volatility. `fracdiff_macro`: adds available FRED macro columns using release-lag-aware joins. |
+| Forecaster | `ewma`: exponentially weighted returns baseline. `jepa`: a trained neural forecaster loaded from a checkpoint. |
+| View source | `forecast`, `historical`, or `counterfactual`, selected by the attached scenario. |
+| Optimizer | `mvu`: mean-variance utility with a turnover penalty. `min_variance`: minimizes portfolio variance. Both support a per-asset `min_weight` floor. |
+
+The Black-Litterman prior uses a fixed **30% SPY / 30% ACWI / 40% AGG** benchmark.
+Ledoit-Wolf covariance estimation handles the strong overlap between SPY and ACWI.
+Allocations sum to 100%, are long-only, and cap each asset at **60%**. The default weight floor
+is zero, so an asset can receive no allocation.
+
+<details>
+<summary>Calculation and runtime details</summary>
+
+- **Consistent units.** Forecast mean and predictive standard deviation use the 21-day
+  horizon. Confidence is calculated on that scale; the blend uses annualized excess returns
+  with an explicit zero risk-free-rate convention.
+- **Local recomputation.** Price and macro ingestion are separate from the five-minute
+  calculation loop. Cached history remains available without fetching new prices.
+- **Serialized writes.** Scheduled runs, on-demand runs, and config/scenario edits share one
+  worker and one SQLite writer. Run records and stage details are persisted.
+- **Feature scope.** Despite its name, the live `fracdiff_macro` builder does not add
+  fractional-difference columns. Those require frozen training-fold parameters; the
+  fractional-differencing and purged-validation utilities live in `backend/abe/afml/`.
+
+Implementation: [registries](backend/abe/registry.py), [pipeline](backend/abe/pipeline.py),
+[calculation explanations](backend/abe/calc.py), [scheduler](backend/abe/scheduler.py).
+
+</details>
+
+## Run locally
+
+Use **uv**, **Python 3.12** (managed by uv), and **Node.js with npm**. The commands below are
+for PowerShell, the project's development environment. No Docker or GPU is required.
 
 ```powershell
-uv sync                                                    # backend deps (never pip)
-Copy-Item .env.example .env                                # then edit: FRED_API_KEY=<key>
-uv run python -m abe.ingest.prices --backfill              # one-time price backfill
-uv run python -m abe.ingest.macro --backfill               # one-time macro backfill
-npm install --prefix frontend                              # frontend deps
+git clone https://github.com/aberson/always-best-estimates.git
+cd always-best-estimates
+uv sync --frozen
+npm ci --prefix frontend
 
-# Dev (two processes): API on :8140, Vite on :5174 (proxies /api)
-uv run uvicorn abe.api:app --host 127.0.0.1 --port 8140
-npm run dev --prefix frontend
+# Populate the local price cache (network required).
+uv run python -m abe.ingest.prices --backfill
 
-# Production (one process): build the UI, FastAPI serves it
+# Build first, then serve the UI and API together.
 npm run build --prefix frontend
 uv run uvicorn abe.api:app --host 127.0.0.1 --port 8140
 ```
 
-Open `http://127.0.0.1:5174` (dev) or `http://127.0.0.1:8140` (prod). The scheduler starts with the
-app; a run fires at startup, then every 5 minutes / on the refresh button.
+Open **[http://127.0.0.1:8140](http://127.0.0.1:8140)**. The scheduler starts with the server
+and triggers an initial run. Keep **one backend process**, with one worker and no `--reload`;
+the scheduler owns the database writer. Local data lives in gitignored `data/abe.db`.
 
-**One-click (dev):** `.\scripts\launch-abe.ps1` starts the backend + Vite each in its own window and
-opens the app in Chrome (falls back to the default browser if Chrome is absent). It's also surfaced
-as dev-observatory's one-click **`run`** button.
+<details>
+<summary>Enable optional FRED macro data</summary>
 
-## Key design decisions
+Create `.env` from the committed example if you do not already have one, then set
+`FRED_API_KEY` to your key:
 
-- **Skeleton-first.** The EWMA baseline drives BL → optimizer → UI → scheduler end-to-end before any
-  JEPA or full AFML work. V1 "done" = pipeline correct + JEPA *honestly evaluated* behind a toggle —
-  never gated on the JEPA beating the baseline (joint history is only ~4,600 daily bars).
-- **BL prior** = fixed benchmark SPY 0.30 / ACWI 0.30 / AGG 0.40 (SPY ⊂ ACWI, so market-cap weights
-  would double-count US large-cap). **Ledoit-Wolf is the only covariance path** (SPY/ACWI ≈ 0.95
-  correlated → near-singular Σ). Fixed risk-aversion δ = 2.5, shared by prior and optimizer.
-- **Fetch is split from recompute** — the 5-min loop recomputes from SQLite; a separate daily job
-  fetches incrementally (yfinance is an unofficial scraper; a 5-min fetch loop invites IP bans).
-- **One source of truth** (`constants.py`, `is`-asserted) for HORIZON_BARS, TRADING_DAYS, the
-  universe, and FRED release lags — the top silent-bug class here is producer/consumer unit drift.
-
-## Project layout
-
-```
-backend/abe/   constants.py, calc.py (simple calcs + explain registry), storage.py, ingest/,
-               features/, afml/, model/, blend/, optimize/, eval/, pipeline.py, scheduler.py, api.py
-frontend/      React + Vite (per-stage cards + compare / scenario-authoring views, HashRouter)
-data/          SQLite db (gitignored)
-docs/          seed-hardening research + docs/eval/ (committed walk-forward eval reports)
-scripts/       smoke.py (real end-to-end gate, exit 0/1/3), launch-abe.ps1 (one-click backend+Vite+Chrome launcher)
-plan.md        full build plan (15 automated steps + M1/M2 operator UAT; per-step Status records)
+```powershell
+Copy-Item .env.example .env
+# Edit .env: FRED_API_KEY=<your-key>
+uv run python -m abe.ingest.macro --backfill
 ```
 
-## Status
+Run the backfill with the backend stopped, then start it again. Without a key, the app runs
+in an explicit macro-disabled mode. The `basic` feature set uses prices only; choose
+`fracdiff_macro` in an alternate config to include available macro columns. The shipped
+EWMA and default JEPA models consume log returns, so adding macro columns alone does not
+make their forecasts macro-driven.
 
-**V1 automated build complete (Steps 1–14)** — issues #2–#15 closed. Full six-stage pipeline live
-end-to-end (EWMA default): scheduler + degraded modes, React stage-card UI served by FastAPI,
-AFML feature layer, minimal JEPA (41.8k params) behind the `ABE_MODEL` toggle, and the
-pre-registered walk-forward eval committed at
-[`docs/eval/jepa-vs-ewma-2026-07-08.md`](docs/eval/jepa-vs-ewma-2026-07-08.md) (mechanical verdict
-"JEPA promoted" on a thin margin, honestly read as parity — the live default remains EWMA;
-promotion is a manual operator action).
+</details>
 
-**Track 1 — Transparency pass (post-V1)** — made the stage cards self-explaining **without
-changing any pipeline math**: relocated the simple calculations into a single transparent
-`backend/abe/calc.py` (formula + worked example per quantity), added a `GET /api/explain` endpoint
-+ an inline "how is this computed?" expander per card, and surfaced already-computed detail
-(Black-Litterman prior/view/posterior, price provenance, feature windows, the optimizer objective,
-the covariance common-window). M1 UI walkthrough accepted (#17 closed).
+<details>
+<summary>Frontend development and the Windows launcher</summary>
 
-**Track 2 — Pluggable-per-stage scenario + compare engine (post-Track-1)** — automated Steps
-16–28 (issues #22–#34 closed). A forward-only schema migration framework (`backend/abe/migrations.py`,
-v1→v3) backs new `configs` / `view_scenarios` tables; `run_pipeline` now executes a resolved
-**Config** (byte-identical V1 parity golden) drawn from four string-keyed stage registries
-(`backend/abe/registry.py`: feature-builder / forecaster / view-source / optimizer). New stage impls
-land additively — historical + counterfactual Black-Litterman view sources (`backend/abe/blend/views.py`),
-a `min_variance` optimizer + an MVU `min_weight` floor (fixes the V1 AGG=0% corner), and a
-`fracdiff_macro` feature set. A new API route group (`/api/registries`, `/api/configs`,
-`/api/scenarios`, `/api/compare`) drives new React views — a **compare** grid, a **scenario-authoring**
-editor, and **per-stage detail tabs** — routed via `react-router-dom` (HashRouter). The central
-Config runs the 5-min loop; non-central Configs run on-demand, cached by `config_id` and serialized
-through the single writer.
+Run these in separate PowerShell terminals from the repository root:
 
-497 tests passing, 0 type errors (32 source files), 0 lint violations; real end-to-end smoke green
-(`uv run pytest -m smoke`).
+```powershell
+# Terminal 1: API + scheduler
+uv run uvicorn abe.api:app --host 127.0.0.1 --port 8140
+```
 
-**Remaining (operator):** Track 2 Step 29 soak (#35, ≥4h wait) + Step 30 UAT (#36); V1 Step 15 soak
-(#16, ≥4h wait); M2 degraded-mode check (#18 — the FRED key is now configured, so run the macro
-backfill). Track 2 detail lives in [`docs/track2-scenario-engine-plan.md`](docs/track2-scenario-engine-plan.md)
-(Steps 16–30; 16–28 marked DONE); V1 per-step records in [`plan.md`](plan.md) §13–§14.
+```powershell
+# Terminal 2: Vite, with API requests proxied to port 8140
+npm run dev --prefix frontend
+```
+
+Open **[http://127.0.0.1:5174](http://127.0.0.1:5174)**. After setup,
+`.\scripts\launch-abe.ps1` can also start the backend and Vite and open the app in Chrome
+(or the default browser).
+
+</details>
+
+## Models and evaluation
+
+**EWMA is the default.** A small, CPU-trainable JEPA (Joint-Embedding Predictive Architecture)
+ensemble is implemented, with offline training and a purged walk-forward evaluation against
+the same forecasting interface.
+
+The [committed July 8 evaluation](docs/eval/jepa-vs-ewma-2026-07-08.md) met its mechanical
+promotion rule: pooled forecast MSE was about 2.8% lower, and 90% interval coverage was closer
+to its target. Per-asset rank correlations were near zero for JEPA. This is a small measured
+forecasting difference, with no demonstrated investment-performance advantage in that report.
+The evaluation does not change the running app's model automatically.
+
+<details>
+<summary>Train, compare, and select JEPA</summary>
+
+```powershell
+uv run python -m abe.model.train --db data/abe.db --out data/jepa.pt
+uv run python -m abe.eval.walk_forward --db data/abe.db --out docs/eval/jepa-vs-ewma-local.md
+```
+
+For an **on-demand config**, choose `jepa` under **Forecast**, set `checkpoint_path` to
+`data/jepa.pt`, save as a new config, and run it on **Compare**.
+
+The **central loop** currently uses the startup `ABE_MODEL` setting, which overrides the
+config editor's forecaster choice and parameters. To use JEPA centrally, stop the backend
+and start it from a PowerShell session with:
+
+```powershell
+$env:ABE_MODEL = "jepa"
+$env:ABE_JEPA_CHECKPOINT = "data/jepa.pt"
+uv run uvicorn abe.api:app --host 127.0.0.1 --port 8140
+```
+
+Set `$env:ABE_MODEL = "ewma"` and restart to return to the baseline. An absent or invalid
+JEPA checkpoint fails at startup rather than silently changing the model.
+
+</details>
+
+## Development
+
+| Layer | Stack |
+|---|---|
+| Backend | Python 3.12, FastAPI, uvicorn, asyncio scheduler |
+| Data | yfinance, fredapi, SQLite with WAL |
+| Portfolio math | PyPortfolioOpt 1.6.0, cvxpy with CLARABEL, NumPy, pandas, SciPy |
+| Model and features | PyTorch, scikit-learn, statsmodels |
+| Frontend | React, TypeScript, Vite, React Router |
+| Checks | pytest, Ruff, strict mypy, TypeScript build |
+
+```powershell
+uv run pytest                    # default offline suite; smoke/network/realdb excluded
+uv run ruff check .
+uv run mypy backend
+npm run build --prefix frontend
+
+# Stop the backend first; requires a populated data/abe.db.
+uv run pytest -m smoke           # real pipeline smoke; missing data is a failure
+```
+
+The pipeline, explanations, and scenario/compare engine are implemented. The
+[four-hour scenario-engine soak](docs/soak/track2-soak-2026-07-11.md) passed on July 11, 2026.
+Remaining acceptance work is tracked in the [scenario walkthrough](https://github.com/aberson/always-best-estimates/issues/36),
+[V1 soak](https://github.com/aberson/always-best-estimates/issues/16), and
+[degraded-mode check](https://github.com/aberson/always-best-estimates/issues/18).
+
+| Where to look | Contents |
+|---|---|
+| [`backend/abe/`](backend/abe/) | Ingestion, features, models, blend, optimizers, storage, scheduler, and API. |
+| [`frontend/src/`](frontend/src/) | Dashboard, config editor, comparison, and scenario authoring. |
+| [`tests/`](tests/) | Calculation contracts, pipeline/API integration, model evaluation, and smoke checks. |
+| [`scripts/`](scripts/) | Windows launcher, real pipeline smoke, and automated soak harness. |
+| [`docs/`](docs/) | Research, evaluation reports, soak evidence, and screenshots. |
+| [`plan.md`](plan.md) · [scenario-engine plan](docs/track2-scenario-engine-plan.md) | Design decisions and build history. |
+
+Licensed under [MIT](LICENSE).
