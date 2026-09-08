@@ -27,3 +27,6 @@ frontend/dist/
 
 # plan-expedite resume state (transient)
 .plan-expedite-state
+
+# Local session checkpoints and generated handoffs
+.claude/task-state/
